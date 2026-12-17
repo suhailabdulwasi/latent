@@ -1,0 +1,174 @@
+"""Company-grouped evaluation of autofill with certified abstention.
+
+Per split: boards are partitioned into train / calibration / test. The
+classifier is fit on train fields only, temperature is fit on out-of-fold train
+logits, and the fill threshold is selected on calibration fields only. Harm is
+measured on test boards the model never saw.
+
+Harm (loss 1) for an autofilled field: the value the agent would write differs
+from the value implied by the gold type under the same synthetic profile, which
+includes filling a field whose gold type is human-only. Abstention has loss 0.
+A prediction of a human-only type, or a type with no derivable value, abstains.
+"""
+from __future__ import annotations
+
+import random
+from dataclasses import dataclass
+
+import numpy as np
+from sklearn.model_selection import GroupKFold
+
+from .data import Example
+from .models import TypeClassifier, ece
+from .profiles import sample_profiles
+from .risk import clopper_pearson_interval, select_mondrian, select_threshold
+from .rules import predict as rule_predict
+from .schema import FIELD_TYPES
+from .values import derive
+
+METHODS = ["rules_only", "lr_naive", "lr_rules_naive", "lr_ltt_global", "lr_rules_ltt_global", "lr_rules_ltt_mondrian"]
+
+
+def _oof_logits(train: list[Example], use_rules: bool, seed: int):
+    groups = [e.board for e in train]
+    k = min(4, len(set(groups)))
+    clf_ref = TypeClassifier(use_rules).fit(train)
+    classes = clf_ref.classes_
+    Z = np.full((len(train), len(classes)), -10.0)
+    for tr, va in GroupKFold(k).split(train, groups=groups):
+        m = TypeClassifier(use_rules).fit([train[i] for i in tr])
+        z = m.logits([train[i] for i in va])
+        for j, c in enumerate(m.classes_):
+            Z[va, classes.index(c)] = z[:, j]
+    return clf_ref, Z
+
+
+def outcome(pred: str, gold: str, ex: Example, prof) -> tuple[bool, bool]:
+    """(fills, harmful). Abstains when the predicted type is human-only or no value derives."""
+    if pred is None or FIELD_TYPES.get(pred) == "human":
+        return False, False
+    v = derive(pred, prof, list(ex.options))
+    if v is None:
+        return False, False
+    g = derive(gold, prof, list(ex.options)) if FIELD_TYPES[gold] != "human" else None
+    return True, v != g
+
+
+def split_boards(boards: list[str], rng: random.Random, fr=(0.55, 0.25, 0.20)):
+    b = sorted(boards)
+    rng.shuffle(b)
+    n = len(b)
+    a, c = int(fr[0] * n), int((fr[0] + fr[1]) * n)
+    return set(b[:a]), set(b[a:c]), set(b[c:])
+
+
+@dataclass
+class SplitResult:
+    rows: dict   # method -> dict(n_test, n_fill, n_harm, thr...)
+
+
+def run_split(examples, scope: str, alpha: float, delta: float, seed: int):
+    rng = random.Random(seed)
+    boards = sorted({e.board for e in examples})
+    trb, cab, teb = split_boards(boards, rng)
+    train = [e for e in examples if e.board in trb]            # always standard + custom gold
+    pool = (lambda e: e.source == "custom") if scope == "custom" else (lambda e: True)
+    cal = [e for e in examples if e.board in cab and pool(e)]
+    test = [e for e in examples if e.board in teb and pool(e)]
+    profs = sample_profiles(len(cal) + len(test), seed)
+    out = {}
+
+    # tier 0 only
+    fills = harm = 0
+    for e, p in zip(test, profs[len(cal):]):
+        f, h = outcome(rule_predict(e.label, e.description, e.ftype, e.options), e.gold, e, p)
+        fills += f; harm += h
+    out["rules_only"] = dict(n=len(test), fill=fills, harm=harm)
+
+    for use_rules, tag in ((False, "lr"), (True, "lr_rules")):
+        ref, Z = _oof_logits(train, use_rules, seed)
+        ref.fit_temperature(Z, [e.gold for e in train])
+        for calibrated_mode in ("naive", "ltt"):
+            pass
+        # calibration data
+        pc, sc = ref.predict(cal, calibrated=True)
+        hc, ac, gc = [], [], []
+        for e, p, pr in zip(cal, pc, profs[:len(cal)]):
+            f, h = outcome(p, e.gold, e, pr)
+            ac.append(f); hc.append(h); gc.append(FIELD_TYPES[p])
+        ac, hc, sc, gc = map(np.array, (ac, hc, sc, gc))
+        pt, st = ref.predict(test, calibrated=True)
+        pt_raw, st_raw = ref.predict(test, calibrated=False)
+        outs = [outcome(p, e.gold, e, pr) for e, p, pr in zip(test, pt, profs[len(cal):])]
+        outs_raw = [outcome(p, e.gold, e, pr) for e, p, pr in zip(test, pt_raw, profs[len(cal):])]
+        fillt = np.array([o[0] for o in outs]); hart = np.array([o[1] for o in outs])
+        fillr = np.array([o[0] for o in outs_raw]); harr = np.array([o[1] for o in outs_raw])
+
+        def tally(mask, h):
+            return dict(n=len(test), fill=int(mask.sum()), harm=int(h[mask].sum()))
+
+        out[f"{tag}_naive"] = tally(fillr & (st_raw >= 0.9), harr)
+        sel = select_threshold(sc[ac], hc[ac], alpha, delta)
+        out[f"{tag}_ltt_global"] = {**tally(fillt & (st >= sel.threshold), hart), "thr": sel.threshold}
+        if use_rules:
+            gt = np.array([FIELD_TYPES[p] for p in pt])
+            ms = select_mondrian(sc[ac], hc[ac], gc[ac], alpha, delta)
+            m = np.zeros(len(test), bool)
+            for g, s in ms.items():
+                m |= fillt & (gt == g) & (st >= s.threshold)
+            out["lr_rules_ltt_mondrian"] = {**tally(m, hart), "thr": {g: s.threshold for g, s in ms.items()}}
+            correct = np.array([p == e.gold for p, e in zip(pt, test)])
+            correct_raw = np.array([p == e.gold for p, e in zip(pt_raw, test)])
+            out["_calib"] = dict(ece_cal=ece(st, correct), ece_raw=ece(st_raw, correct_raw),
+                                 T=ref.T, acc=float(correct.mean()), n=len(test),
+                                 scores=st.tolist(), fills=fillt.tolist(), harms=hart.tolist())
+    return out
+
+
+def _job(a):
+    return run_split(*a)
+
+
+def run(examples, scope="custom", alpha=0.10, delta=0.10, n_splits=30, seed=0, boot=2000, jobs=1):
+    args = [(examples, scope, alpha, delta, seed + i) for i in range(n_splits)]
+    if jobs > 1:
+        from concurrent.futures import ProcessPoolExecutor
+        with ProcessPoolExecutor(jobs) as ex:
+            per = list(ex.map(_job, args))
+    else:
+        per = [_job(a) for a in args]
+    rng = np.random.default_rng(seed)
+    summary = {}
+    for m in METHODS:
+        fill = np.array([p[m]["fill"] for p in per]); harm = np.array([p[m]["harm"] for p in per])
+        n = np.array([p[m]["n"] for p in per])
+        lo, hi = clopper_pearson_interval(int(harm.sum()), int(fill.sum()))
+        cov = fill / n
+        idx = rng.integers(0, n_splits, (boot, n_splits))
+        bc = (fill[idx].sum(1) / n[idx].sum(1))
+        br = harm[idx].sum(1) / np.maximum(fill[idx].sum(1), 1)
+        per_split_risk = np.where(fill > 0, harm / np.maximum(fill, 1), 0)
+        summary[m] = dict(
+            coverage=float(fill.sum() / n.sum()), coverage_ci=[float(np.percentile(bc, 2.5)), float(np.percentile(bc, 97.5))],
+            harmful_fill_rate=float(harm.sum() / max(fill.sum(), 1)), harm_ci_cp=[lo, hi],
+            harm_ci_boot=[float(np.percentile(br, 2.5)), float(np.percentile(br, 97.5))],
+            fills=int(fill.sum()), harms=int(harm.sum()),
+            splits_with_realised_risk_above_alpha=float((per_split_risk > alpha).mean()),
+            splits_with_no_fills=int((fill == 0).sum()))
+    cal = [p["_calib"] for p in per]
+    summary["calibration"] = dict(ece_raw=float(np.mean([c["ece_raw"] for c in cal])),
+                                  ece_calibrated=float(np.mean([c["ece_cal"] for c in cal])),
+                                  mean_T=float(np.mean([c["T"] for c in cal])),
+                                  type_accuracy=float(np.mean([c["acc"] for c in cal])))
+    # risk-coverage curve on pooled calibrated test scores (fills only)
+    s = np.concatenate([np.array(c["scores"])[np.array(c["fills"], bool)] for c in cal])
+    h = np.concatenate([np.array(c["harms"])[np.array(c["fills"], bool)] for c in cal])
+    ntot = sum(c["n"] for c in cal)
+    curve = []
+    for t in np.linspace(0.3, 0.999, 40):
+        m = s >= t
+        curve.append([float(t), float(m.sum() / ntot), float(h[m].mean()) if m.any() else None])
+    summary["risk_coverage"] = curve
+    summary["config"] = dict(scope=scope, alpha=alpha, delta=delta, n_splits=n_splits, seed=seed,
+                             n_examples=len(examples), n_boards=len({e.board for e in examples}))
+    return summary
