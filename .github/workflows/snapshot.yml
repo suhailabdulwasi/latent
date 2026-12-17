@@ -1,0 +1,40 @@
+name: daily-form-snapshot
+
+on:
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        working-directory: latentbench
+        run: pip install -e .
+      - name: Collect public Greenhouse form definitions
+        working-directory: latentbench
+        run: python -m latentbench collect
+      - name: Commit snapshot to the snapshots branch
+        run: |
+          set -e
+          day=$(date -u +%F)
+          mkdir -p /tmp/snap && cp latentbench/data/snapshots/$day.jsonl.gz /tmp/snap/
+          git config user.name "suhailabdulwasi"
+          git config user.email "225740276+suhailabdulwasi@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin snapshots >/dev/null 2>&1; then
+            git fetch origin snapshots && git checkout snapshots
+          else
+            git checkout --orphan snapshots && git rm -rf . >/dev/null 2>&1 || true
+          fi
+          mkdir -p snapshots && cp /tmp/snap/$day.jsonl.gz snapshots/
+          git add snapshots
+          git commit -m "snapshot $day" || exit 0
+          git push origin snapshots
