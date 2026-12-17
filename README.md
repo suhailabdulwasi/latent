@@ -10,6 +10,7 @@ Latent is a set of AI tools I'm building for job hunting and writing. It started
 | [Extension](extension/) | LatentFill, a Chrome extension that fills out job applications from your resume, including multi-page forms | v1.3 |
 | [Humanizer](humanizer/) | Rewrites AI-sounding text so it reads more naturally | Source in [latent-write/](latent-write/); improvements in progress |
 | [Detector](detector/) | Scores how likely a piece of text is AI-written and highlights the sentences that look machine-made | Live at [latentwrite.pplx.app](https://latentwrite.pplx.app); source in [latent-write/](latent-write/) |
+| [LatentBench](latentbench/) | Evaluation and risk control for application-filling agents: company-grouped splits, a certified bound on harmful fills, a drift monitor, daily form snapshots | Active; one snapshot day so far |
 
 ## Stack
 
