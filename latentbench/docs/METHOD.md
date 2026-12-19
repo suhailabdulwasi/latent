@@ -36,8 +36,12 @@ calibration fields the agent would fill, compute a Clopper-Pearson upper bound
 on the harm rate at level delta, stop at the first threshold whose bound exceeds
 alpha, and return the last one that passed. With probability at least 1 - delta
 over the calibration sample, the chosen threshold has true harmful-fill rate at
-most alpha among filled fields, if calibration and deployment fields are
-exchangeable. A Mondrian variant gives one threshold per sensitivity class.
+most alpha among filled fields, if accepted calibration outcomes have the required independent binomial
+sampling law. Within-company dependence can invalidate this assumption, so
+field-level certificates are exploratory. The Mondrian variant allocates
+delta / number of observed predicted sensitivity classes to each class;
+this controls family-wise failure under the same sampling assumptions. The
+classes are predicted classes, not true sensitivity labels.
 
 Minimum evidence: with zero observed harms, certification needs
 n >= ln(delta) / ln(1 - alpha) filled calibration fields (22 at alpha 0.10,
@@ -46,14 +50,29 @@ delta 0.10; 45 at alpha 0.05, delta 0.10).
 ## Splits
 
 Whole companies go to train (55 percent), calibration (25 percent) or test
-(20 percent), re-drawn for each of 30 seeds. Splitting by field would leak
-company templates and break exchangeability. Test sets across seeds overlap, so
-the pooled intervals understate uncertainty.
+(20 percent), re-drawn for each of 30 seeds. Splitting by field can leak company templates. Company grouping alone does not
+prove independent fields or representative company sampling. Test sets across
+seeds overlap. New output reports descriptive split quantiles, not confidence
+intervals, and undefined selective risk is null when no fields are filled.
+
+## Company-balanced certificate
+
+Sample one field uniformly from each calibration company before inspecting
+scores, eligibility, or harms. Then apply fixed-sequence LTT to the eligible
+sampled fields. Test using independently seeded one-field-per-company draws.
+The target is a uniformly sampled company followed by a uniformly sampled
+in-scope field, conditional on filling. This differs from field-weighted risk.
+The claim requires independently and identically sampled companies and
+independently drawn profiles; the convenience board list does not establish
+population representativeness. With 84 boards and about 21 calibration boards,
+certification at alpha=.10 and delta=.10 is impossible even with zero harms
+if fewer than 22 sampled fields are eligible and accepted. Report abstention,
+not zero risk. This is a deliberately conservative reference method.
 
 ## Drift monitor
 
 `drift.HarmMonitor` is a testing-by-betting martingale on the stream of
-observed harms, averaged over 63 bet sizes. Under H0 (harm rate <= alpha) it is
+observed harms, averaged over 63 bet sizes. Under H0 (conditional expected harm given the past <= alpha) it is
 a nonnegative supermartingale, so by Ville's inequality the probability that it
 ever reaches 1/delta is at most delta, however often it is checked. It needs
 harm feedback, for example a user correcting a filled field. Tests use
