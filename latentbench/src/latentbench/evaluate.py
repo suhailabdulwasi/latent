@@ -26,7 +26,7 @@ from .rules import predict as rule_predict
 from .schema import FIELD_TYPES
 from .values import derive
 
-METHODS = ["rules_only", "lr_naive", "lr_rules_naive", "lr_ltt_global", "lr_rules_ltt_global", "lr_rules_ltt_mondrian", "lr_rules_company_ltt"]
+METHODS = ["rules_only", "lr_naive", "lr_rules_naive", "lr_ltt_global", "lr_rules_ltt_global", "lr_rules_ltt_mondrian", "lr_rules_company_ltt", "rules_company", "lr_company_naive", "lr_rules_company_naive", "lr_rules_company_calibrated_fixed"]
 
 
 def _oof_logits(train: list[Example], use_rules: bool, seed: int):
@@ -67,24 +67,28 @@ class SplitResult:
     rows: dict   # method -> dict(n_test, n_fill, n_harm, thr...)
 
 
-def run_split(examples, scope: str, alpha: float, delta: float, seed: int):
+def run_split(examples, scope: str, alpha: float, delta: float, seed: int, partitions=None):
     rng = random.Random(seed)
     boards = sorted({e.board for e in examples})
-    trb, cab, teb = split_boards(boards, rng)
+    trb, cab, teb = split_boards(boards, rng) if partitions is None else map(set, partitions)
+    if not all((trb, cab, teb)) or trb & cab or trb & teb or cab & teb or trb | cab | teb != set(boards):
+        raise ValueError("partitions must be nonempty, disjoint and exhaustive")
     train = [e for e in examples if e.board in trb]            # always standard + custom gold
     pool = (lambda e: e.source == "custom") if scope == "custom" else (lambda e: True)
     cal = [e for e in examples if e.board in cab and pool(e)]
     test = [e for e in examples if e.board in teb and pool(e)]
+    if not cal or not test:
+        raise ValueError("calibration and test must contain in-scope fields")
     profs = sample_profiles(len(cal) + len(test), seed)
     out = {}
     company_idx = company_sample_indices([e.board for e in test], seed + 100000)
 
     # tier 0 only
-    fills = harm = 0
-    for e, p in zip(test, profs[len(cal):]):
-        f, h = outcome(rule_predict(e.label, e.description, e.ftype, e.options), e.gold, e, p)
-        fills += f; harm += h
-    out["rules_only"] = dict(n=len(test), fill=fills, harm=harm)
+    rule_outcomes = [outcome(rule_predict(e.label, e.description, e.ftype, e.options), e.gold, e, p)
+                     for e, p in zip(test, profs[len(cal):])]
+    rule_fill, rule_harm = np.asarray(rule_outcomes, dtype=bool).T
+    out["rules_only"] = dict(n=len(test), fill=int(rule_fill.sum()), harm=int(rule_harm.sum()))
+    out["rules_company"] = dict(n=len(company_idx), fill=int(rule_fill[company_idx].sum()), harm=int(rule_harm[company_idx].sum()))
 
     for use_rules, tag in ((False, "lr"), (True, "lr_rules")):
         ref, Z = _oof_logits(train, use_rules, seed)
@@ -107,9 +111,13 @@ def run_split(examples, scope: str, alpha: float, delta: float, seed: int):
             return dict(n=len(test), fill=int(mask.sum()), harm=int(h[mask].sum()))
 
         out[f"{tag}_naive"] = tally(fillr & (st_raw >= 0.9), harr)
+        def company_tally(mask, h):
+            return dict(n=len(company_idx), fill=int(mask[company_idx].sum()), harm=int(h[company_idx][mask[company_idx]].sum()))
+        out[f"{tag}_company_naive"] = company_tally(fillr & (st_raw >= 0.9), harr)
         sel = select_threshold(sc[ac], hc[ac], alpha, delta)
         out[f"{tag}_ltt_global"] = {**tally(fillt & (st >= sel.threshold), hart), "thr": sel.threshold}
         if use_rules:
+            out["lr_rules_company_calibrated_fixed"] = company_tally(fillt & (st >= 0.9), hart)
             cs = select_company_threshold(sc, hc, ac, [e.board for e in cal], alpha, delta, seed + 200000)
             cm = fillt & (st >= cs.threshold)
             out["lr_rules_company_ltt"] = dict(n=len(company_idx), fill=int(cm[company_idx].sum()), harm=int(hart[company_idx][cm[company_idx]].sum()), thr=cs.threshold, certified=cs.certified)
@@ -131,8 +139,10 @@ def _job(a):
     return run_split(*a)
 
 
-def run(examples, scope="custom", alpha=0.10, delta=0.10, n_splits=30, seed=0, boot=2000, jobs=1):
-    args = [(examples, scope, alpha, delta, seed + i) for i in range(n_splits)]
+def run(examples, scope="custom", alpha=0.10, delta=0.10, n_splits=30, seed=0, boot=2000, jobs=1, partitions=None):
+    if n_splits < 1 or (partitions is not None and n_splits != 1):
+        raise ValueError("fixed partitions require exactly one split")
+    args = [(examples, scope, alpha, delta, seed + i, partitions) for i in range(n_splits)]
     if jobs > 1:
         from concurrent.futures import ProcessPoolExecutor
         with ProcessPoolExecutor(jobs) as ex:
@@ -171,5 +181,6 @@ def run(examples, scope="custom", alpha=0.10, delta=0.10, n_splits=30, seed=0, b
     summary["config"] = dict(scope=scope, alpha=alpha, delta=delta, n_splits=n_splits, seed=seed,
                              n_examples=len(examples), n_boards=len({e.board for e in examples}),
                              uncertainty="descriptive split quantiles, not confidence intervals; overlapping splits",
-                             company_ltt_estimand="one uniform field per uniformly sampled company; other methods field-weighted")
+                             company_ltt_estimand="one uniform field per uniformly sampled company; methods with company in the name share this estimand",
+                             fixed_partitions=partitions is not None)
     return summary
