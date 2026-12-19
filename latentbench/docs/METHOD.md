@@ -107,3 +107,20 @@ rules, uncalibrated LR, LR plus rules, temperature-scaled LR plus rules at
 a fixed 0.9 threshold, and company-balanced LTT. Compare these methods
 with one another, not directly with field-weighted results.
 Do not select a winner by inspecting the confirmatory test set.
+
+## Annotation quality gates
+
+Run `python -m latentbench dataset-report` to inspect missing labels, conflicting
+semantic duplicates, unused gold identities and usable examples. Conflicting
+labels for identical visible field context are quarantined, not silently picked.
+Descriptions, required status and source category distinguish otherwise similar
+fields. The new dataset definition may change historical counts.
+
+Run `python -m latentbench audit-sheet --n 150 --out audit.csv` for a blinded
+second-annotator sheet with full available field context and stable identities.
+Use the schema codebook, do not inspect primary labels or predictions, and
+record ambiguity in notes. After completing the sheet, run
+`python -m latentbench agreement audit.csv`. Report disagreements, raw
+agreement and kappa (undefined for degenerate marginals); adjudicate before
+changing gold labels. Do not treat an AI-generated second pass as independent
+human validation. No human audit has been completed by this revision.
