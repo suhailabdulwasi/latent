@@ -19,6 +19,7 @@ import numpy as np
 from sklearn.model_selection import GroupKFold
 
 from .data import Example
+from .cluster_risk import company_fractions, select_cluster_threshold
 from .models import TypeClassifier, ece
 from .profiles import sample_profiles
 from .risk import company_sample_indices, select_company_threshold, select_mondrian, select_threshold
@@ -26,7 +27,7 @@ from .rules import predict as rule_predict
 from .schema import FIELD_TYPES
 from .values import derive
 
-METHODS = ["rules_only", "lr_naive", "lr_rules_naive", "lr_ltt_global", "lr_rules_ltt_global", "lr_rules_ltt_mondrian", "lr_rules_company_ltt", "rules_company", "lr_company_naive", "lr_rules_company_naive", "lr_rules_company_calibrated_fixed"]
+METHODS = ["rules_only", "lr_naive", "lr_rules_naive", "lr_ltt_global", "lr_rules_ltt_global", "lr_rules_ltt_mondrian", "lr_rules_company_ltt", "rules_company", "lr_company_naive", "lr_rules_company_naive", "lr_rules_company_calibrated_fixed", "lr_rules_company_cluster_ltt"]
 
 
 def _oof_logits(train: list[Example], use_rules: bool, seed: int):
@@ -81,14 +82,21 @@ def run_split(examples, scope: str, alpha: float, delta: float, seed: int, parti
         raise ValueError("calibration and test must contain in-scope fields")
     profs = sample_profiles(len(cal) + len(test), seed)
     out = {}
-    company_idx = company_sample_indices([e.board for e in test], seed + 100000)
+    test_boards = [e.board for e in test]
+    company_idx = company_sample_indices(test_boards, seed + 100000)
+
+    def company_tally(mask, h):
+        a, z = company_fractions(mask, h, test_boards)
+        return dict(n=len(company_idx), fill=int(mask[company_idx].sum()),
+                    harm=int(h[company_idx][mask[company_idx]].sum()),
+                    company_coverage_sum=float(a.sum()), company_harm_sum=float(z.sum()))
 
     # tier 0 only
     rule_outcomes = [outcome(rule_predict(e.label, e.description, e.ftype, e.options), e.gold, e, p)
                      for e, p in zip(test, profs[len(cal):])]
     rule_fill, rule_harm = np.asarray(rule_outcomes, dtype=bool).T
     out["rules_only"] = dict(n=len(test), fill=int(rule_fill.sum()), harm=int(rule_harm.sum()))
-    out["rules_company"] = dict(n=len(company_idx), fill=int(rule_fill[company_idx].sum()), harm=int(rule_harm[company_idx].sum()))
+    out["rules_company"] = company_tally(rule_fill, rule_harm)
 
     for use_rules, tag in ((False, "lr"), (True, "lr_rules")):
         ref, Z = _oof_logits(train, use_rules, seed)
@@ -111,8 +119,6 @@ def run_split(examples, scope: str, alpha: float, delta: float, seed: int, parti
             return dict(n=len(test), fill=int(mask.sum()), harm=int(h[mask].sum()))
 
         out[f"{tag}_naive"] = tally(fillr & (st_raw >= 0.9), harr)
-        def company_tally(mask, h):
-            return dict(n=len(company_idx), fill=int(mask[company_idx].sum()), harm=int(h[company_idx][mask[company_idx]].sum()))
         out[f"{tag}_company_naive"] = company_tally(fillr & (st_raw >= 0.9), harr)
         sel = select_threshold(sc[ac], hc[ac], alpha, delta)
         out[f"{tag}_ltt_global"] = {**tally(fillt & (st >= sel.threshold), hart), "thr": sel.threshold}
@@ -120,7 +126,11 @@ def run_split(examples, scope: str, alpha: float, delta: float, seed: int, parti
             out["lr_rules_company_calibrated_fixed"] = company_tally(fillt & (st >= 0.9), hart)
             cs = select_company_threshold(sc, hc, ac, [e.board for e in cal], alpha, delta, seed + 200000)
             cm = fillt & (st >= cs.threshold)
-            out["lr_rules_company_ltt"] = dict(n=len(company_idx), fill=int(cm[company_idx].sum()), harm=int(hart[company_idx][cm[company_idx]].sum()), thr=cs.threshold, certified=cs.certified)
+            out["lr_rules_company_ltt"] = {**company_tally(cm, hart), "thr": cs.threshold, "certified": cs.certified}
+            cluster = select_cluster_threshold(sc, hc, ac, [e.board for e in cal], alpha, delta)
+            out["lr_rules_company_cluster_ltt"] = {**company_tally(fillt & (st >= cluster.threshold), hart),
+                "thr": cluster.threshold, "certified": cluster.certified,
+                "calibration_companies": cluster.n_companies, "calibration_log_evidence": cluster.log_evidence}
             gt = np.array([FIELD_TYPES[p] for p in pt])
             ms = select_mondrian(sc[ac], hc[ac], gc[ac], alpha, delta)
             m = np.zeros(len(test), bool)
@@ -164,6 +174,13 @@ def run(examples, scope="custom", alpha=0.10, delta=0.10, n_splits=30, seed=0, b
             fills=int(fill.sum()), harms=int(harm.sum()),
             nonempty_splits_with_realised_risk_above_alpha=float((per_split_risk > alpha).mean()) if len(per_split_risk) else None,
             splits_with_no_fills=int((fill == 0).sum()))
+        if "company_coverage_sum" in per[0][m]:
+            a = sum(p[m]["company_coverage_sum"] for p in per)
+            z = sum(p[m]["company_harm_sum"] for p in per)
+            summary[m]["all_fields_company_weighted_coverage"] = a / int(n.sum())
+            summary[m]["all_fields_company_weighted_risk"] = z / a if a else None
+        if "certified" in per[0][m]:
+            summary[m]["certified_splits"] = sum(int(p[m]["certified"]) for p in per)
     cal = [p["_calib"] for p in per]
     summary["calibration"] = dict(ece_raw=float(np.mean([c["ece_raw"] for c in cal])),
                                   ece_calibrated=float(np.mean([c["ece_cal"] for c in cal])),
@@ -181,6 +198,6 @@ def run(examples, scope="custom", alpha=0.10, delta=0.10, n_splits=30, seed=0, b
     summary["config"] = dict(scope=scope, alpha=alpha, delta=delta, n_splits=n_splits, seed=seed,
                              n_examples=len(examples), n_boards=len({e.board for e in examples}),
                              uncertainty="descriptive split quantiles, not confidence intervals; overlapping splits",
-                             company_ltt_estimand="one uniform field per uniformly sampled company; methods with company in the name share this estimand",
+                             company_ltt_estimand="one uniform field per uniformly sampled company; methods with company in the name share this estimand; all-fields company-weighted summaries use exact within-company fractions",
                              fixed_partitions=partitions is not None)
     return summary
