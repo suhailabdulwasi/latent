@@ -21,12 +21,12 @@ from sklearn.model_selection import GroupKFold
 from .data import Example
 from .models import TypeClassifier, ece
 from .profiles import sample_profiles
-from .risk import clopper_pearson_interval, select_mondrian, select_threshold
+from .risk import company_sample_indices, select_company_threshold, select_mondrian, select_threshold
 from .rules import predict as rule_predict
 from .schema import FIELD_TYPES
 from .values import derive
 
-METHODS = ["rules_only", "lr_naive", "lr_rules_naive", "lr_ltt_global", "lr_rules_ltt_global", "lr_rules_ltt_mondrian"]
+METHODS = ["rules_only", "lr_naive", "lr_rules_naive", "lr_ltt_global", "lr_rules_ltt_global", "lr_rules_ltt_mondrian", "lr_rules_company_ltt"]
 
 
 def _oof_logits(train: list[Example], use_rules: bool, seed: int):
@@ -77,6 +77,7 @@ def run_split(examples, scope: str, alpha: float, delta: float, seed: int):
     test = [e for e in examples if e.board in teb and pool(e)]
     profs = sample_profiles(len(cal) + len(test), seed)
     out = {}
+    company_idx = company_sample_indices([e.board for e in test], seed + 100000)
 
     # tier 0 only
     fills = harm = 0
@@ -88,8 +89,6 @@ def run_split(examples, scope: str, alpha: float, delta: float, seed: int):
     for use_rules, tag in ((False, "lr"), (True, "lr_rules")):
         ref, Z = _oof_logits(train, use_rules, seed)
         ref.fit_temperature(Z, [e.gold for e in train])
-        for calibrated_mode in ("naive", "ltt"):
-            pass
         # calibration data
         pc, sc = ref.predict(cal, calibrated=True)
         hc, ac, gc = [], [], []
@@ -111,6 +110,9 @@ def run_split(examples, scope: str, alpha: float, delta: float, seed: int):
         sel = select_threshold(sc[ac], hc[ac], alpha, delta)
         out[f"{tag}_ltt_global"] = {**tally(fillt & (st >= sel.threshold), hart), "thr": sel.threshold}
         if use_rules:
+            cs = select_company_threshold(sc, hc, ac, [e.board for e in cal], alpha, delta, seed + 200000)
+            cm = fillt & (st >= cs.threshold)
+            out["lr_rules_company_ltt"] = dict(n=len(company_idx), fill=int(cm[company_idx].sum()), harm=int(hart[company_idx][cm[company_idx]].sum()), thr=cs.threshold, certified=cs.certified)
             gt = np.array([FIELD_TYPES[p] for p in pt])
             ms = select_mondrian(sc[ac], hc[ac], gc[ac], alpha, delta)
             m = np.zeros(len(test), bool)
@@ -137,23 +139,20 @@ def run(examples, scope="custom", alpha=0.10, delta=0.10, n_splits=30, seed=0, b
             per = list(ex.map(_job, args))
     else:
         per = [_job(a) for a in args]
-    rng = np.random.default_rng(seed)
     summary = {}
     for m in METHODS:
         fill = np.array([p[m]["fill"] for p in per]); harm = np.array([p[m]["harm"] for p in per])
         n = np.array([p[m]["n"] for p in per])
-        lo, hi = clopper_pearson_interval(int(harm.sum()), int(fill.sum()))
         cov = fill / n
-        idx = rng.integers(0, n_splits, (boot, n_splits))
-        bc = (fill[idx].sum(1) / n[idx].sum(1))
-        br = harm[idx].sum(1) / np.maximum(fill[idx].sum(1), 1)
-        per_split_risk = np.where(fill > 0, harm / np.maximum(fill, 1), 0)
+        per_split_risk = harm[fill > 0] / fill[fill > 0]
+        def quantiles(x):
+            return np.percentile(x, [10, 50, 90]).tolist() if len(x) else None
         summary[m] = dict(
-            coverage=float(fill.sum() / n.sum()), coverage_ci=[float(np.percentile(bc, 2.5)), float(np.percentile(bc, 97.5))],
-            harmful_fill_rate=float(harm.sum() / max(fill.sum(), 1)), harm_ci_cp=[lo, hi],
-            harm_ci_boot=[float(np.percentile(br, 2.5)), float(np.percentile(br, 97.5))],
+            coverage=float(fill.sum() / n.sum()), coverage_split_quantiles=quantiles(cov),
+            harmful_fill_rate=float(harm.sum() / fill.sum()) if fill.sum() else None,
+            harm_split_quantiles=quantiles(per_split_risk),
             fills=int(fill.sum()), harms=int(harm.sum()),
-            splits_with_realised_risk_above_alpha=float((per_split_risk > alpha).mean()),
+            nonempty_splits_with_realised_risk_above_alpha=float((per_split_risk > alpha).mean()) if len(per_split_risk) else None,
             splits_with_no_fills=int((fill == 0).sum()))
     cal = [p["_calib"] for p in per]
     summary["calibration"] = dict(ece_raw=float(np.mean([c["ece_raw"] for c in cal])),
@@ -170,5 +169,7 @@ def run(examples, scope="custom", alpha=0.10, delta=0.10, n_splits=30, seed=0, b
         curve.append([float(t), float(m.sum() / ntot), float(h[m].mean()) if m.any() else None])
     summary["risk_coverage"] = curve
     summary["config"] = dict(scope=scope, alpha=alpha, delta=delta, n_splits=n_splits, seed=seed,
-                             n_examples=len(examples), n_boards=len({e.board for e in examples}))
+                             n_examples=len(examples), n_boards=len({e.board for e in examples}),
+                             uncertainty="descriptive split quantiles, not confidence intervals; overlapping splits",
+                             company_ltt_estimand="one uniform field per uniformly sampled company; other methods field-weighted")
     return summary
