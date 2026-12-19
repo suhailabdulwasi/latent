@@ -84,3 +84,26 @@ simulated streams and are labelled as simulation.
 - One snapshot day, Greenhouse only. Cross-company shift is tested; shift over time is not.
 - Synthetic profiles. No real applications were submitted.
 - The rules were written while looking at this snapshot, so tier 0 numbers are optimistic.
+
+
+## Frozen exploratory protocol
+
+From latentbench/:
+
+```sh
+python -m latentbench freeze --out manifest.json
+python -m latentbench evaluate --manifest manifest.json --scope custom --out evaluation.json
+```
+
+The manifest stores disjoint company partitions, a fixed seed and a SHA-256
+fingerprint of the complete labeled example multiset. It rejects changed
+labels or features, changed membership, and overlapping partitions.
+Freeze on newly collected data before accessing test results for a genuinely
+confirmatory study; the existing snapshot has already been used during
+development and cannot become an untouched holdout by changing its split.
+
+Company-balanced baseline methods share the same sampled test fields:
+rules, uncalibrated LR, LR plus rules, temperature-scaled LR plus rules at
+a fixed 0.9 threshold, and company-balanced LTT. Compare these methods
+with one another, not directly with field-weighted results.
+Do not select a winner by inspecting the confirmatory test set.
