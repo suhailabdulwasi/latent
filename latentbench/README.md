@@ -19,6 +19,7 @@ companies.
 | `data.py` | Joins snapshots with gold types |
 | `rules.py`, `models.py` | Tier 0 regex rules, tier 1 logistic regression, temperature scaling |
 | `risk.py` | Learn-then-Test threshold with Clopper-Pearson bound, per-class thresholds |
+| `cluster_risk.py` | All-field company-cluster betting certificate under independent-company sampling |
 | `drift.py` | Anytime-valid betting martingale for the harmful-fill rate |
 | `evaluate.py` | Company-grouped splits, naive vs certified comparison, risk-coverage curve |
 | `annotate.py` | Audit sheet and Cohen's kappa for a second annotator |
@@ -42,6 +43,7 @@ representative companies. The existing board list is a convenience sample.
 Repeated split summaries are descriptive, not confidence intervals. A zero-fill
 policy has undefined selective risk. The class-wise variant uses a family-wise
 error budget; regenerate old audit sheets to include stable field identities.
+The cluster variant uses all in-scope labeled fields per company without assuming within-company independence. See the mathematical derivation in [docs/METHOD.md](docs/METHOD.md).
 Historical results below predate these changes; no revised empirical results
 are claimed until the experiments are rerun.
 
