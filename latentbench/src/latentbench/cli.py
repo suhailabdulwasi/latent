@@ -30,6 +30,11 @@ def main(argv=None):
     e.add_argument("--jobs", type=int, default=1)
     e.add_argument("--snapshot", type=Path)
     e.add_argument("--out", type=Path)
+    e.add_argument("--manifest", type=Path)
+    f = sub.add_parser("freeze", help="freeze a reproducible exploratory split")
+    f.add_argument("--snapshot", type=Path)
+    f.add_argument("--out", type=Path, required=True)
+    f.add_argument("--seed", type=int, default=20261219)
 
     a = sub.add_parser("audit-sheet", help="draw a sample for a second annotator")
     a.add_argument("--n", type=int, default=150)
@@ -46,10 +51,22 @@ def main(argv=None):
         from . import collect
         boards = [b.strip() for b in (ROOT / "data" / "boards.txt").read_text().split() if b.strip()]
         print(collect.run(boards, ROOT / "data" / "snapshots", max_jobs=ar.max_jobs))
+    elif ar.cmd == "freeze":
+        from . import collect, data, protocol
+        ex = data.build(collect.load(ar.snapshot or latest_snapshot()), gold)
+        protocol.write_manifest(ar.out, protocol.make_manifest(ex, ar.seed))
+        print(ar.out)
     elif ar.cmd == "evaluate":
         from . import collect, data, evaluate
         ex = data.build(collect.load(ar.snapshot or latest_snapshot()), gold)
-        res = evaluate.run(ex, ar.scope, ar.alpha, ar.delta, ar.splits, jobs=ar.jobs)
+        if ar.manifest:
+            from . import protocol
+            manifest = json.loads(ar.manifest.read_text())
+            partitions = protocol.validate_manifest(ex, manifest)
+            res = evaluate.run(ex, ar.scope, ar.alpha, ar.delta, 1, seed=manifest["seed"], jobs=ar.jobs, partitions=partitions)
+            res["config"]["manifest"] = manifest
+        else:
+            res = evaluate.run(ex, ar.scope, ar.alpha, ar.delta, ar.splits, jobs=ar.jobs)
         txt = json.dumps(res, indent=1)
         if ar.out:
             ar.out.write_text(txt)
