@@ -75,3 +75,12 @@ def test_exact_fractional_null_expectation():
 def test_invalid_fractions_rejected(a, h):
     with pytest.raises(ValueError):
         log_evidence(a, h, .1)
+
+
+def test_exact_stress_demonstrates_pseudoreplication():
+    from latentbench.cluster_stress import stress
+    row = stress(50, 20, .15)
+    assert row["field_iid_certificate_probability"] > .1
+    assert row["company_cp_certificate_probability"] <= .1
+    assert row["cluster_e_certificate_probability"] <= .1
+    assert stress(50, 1, .15)["cluster_e_certificate_probability"] == row["cluster_e_certificate_probability"]
