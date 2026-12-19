@@ -124,3 +124,45 @@ record ambiguity in notes. After completing the sheet, run
 agreement and kappa (undefined for degenerate marginals); adjudicate before
 changing gold labels. Do not treat an AI-generated second pass as independent
 human validation. No human audit has been completed by this revision.
+
+
+## All-field company-cluster betting certificate
+
+The one-field-per-company certificate is a useful reference, but discards
+most labeled observations. The cluster method uses every in-scope field,
+allowing arbitrary within-company dependence. For company j and frozen
+threshold t, define A_j as the fraction of fields filled, and H_j as the
+fraction filled incorrectly. Both are in [0,1] and H_j <= A_j.
+
+The population estimand is R(t) = E[H_j] / E[A_j] when E[A_j] > 0.
+This is the risk of a uniformly sampled company and uniformly sampled
+in-scope labeled field, conditional on acceptance. It is neither the
+field-volume-weighted risk nor E[H_j / A_j].
+
+For H0: E[H_j] >= alpha E[A_j], set D_j = alpha A_j - H_j.
+Then E[D_j] <= 0 and D_j >= -(1-alpha). For any fixed
+lambda in [0, 1/(1-alpha)], the product of (1 + lambda D_j)
+is nonnegative and has expectation at most 1 under independent
+companies with a common distribution (conditional on the frozen model).
+A fixed mixture of four such products is also an e-value. Normalized
+bets are 0.5, 0.8, 0.95 and 1.0, divided by (1-alpha). Reject a threshold's
+null only when the mixture e-value >= 1/delta. Markov's inequality
+bounds false rejection by delta. Testing thresholds in a fixed sequence
+and stopping at the first nonrejection controls the probability of
+rejecting any true null by delta: it requires rejection of the first
+true null. No monotonic risk assumption is needed.
+
+This is a distribution-free bounded-outcome test under the stated
+company sampling assumption. It is not a claim about arbitrary
+distribution shift, unlabeled fields, real applicants or every individual
+company. The current convenience dataset does not establish the sampling
+assumption. The method may be conservative and return no certificate.
+Replicating all fields within a company leaves its fractions unchanged.
+
+The evaluation uses identical test companies and sampled test fields for
+all company-balanced methods, and additionally reports all-field
+company-weighted coverage and risk using exact within-company fractions.
+These are descriptive estimates, not independent confidence intervals.
+A zero-coverage result has undefined selective risk. The number of
+certified splits is reported separately. No result from this method is
+claimed until experiments are run and reviewed.
