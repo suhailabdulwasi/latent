@@ -16,9 +16,9 @@ def draw_audit_sheet(gold_path: Path, out_csv: Path, n: int = 150, seed: int = 0
     random.Random(seed).shuffle(rows)
     with out_csv.open("w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["row", "board", "label", "annotator2_type"])
+        w.writerow(["row", "board", "form_hash", "fi", "label", "annotator2_type"])
         for i, r in enumerate(rows[:n]):
-            w.writerow([i, r["board"], r["label"], ""])
+            w.writerow([i, r["board"], r["form_hash"], r["fi"], r["label"], ""])
     return out_csv
 
 
@@ -31,9 +31,10 @@ def cohen_kappa(a: list[str], b: list[str]) -> float:
 
 
 def agreement(gold_path: Path, sheet_csv: Path) -> dict:
-    gold = {(r["board"], r["label"]): r["gold"]
+    gold = {(r["board"], r["form_hash"], int(r["fi"])): r["gold"]
             for r in map(json.loads, gold_path.read_text().splitlines())}
     a, b, bad = [], [], []
+    seen = set()
     for r in csv.DictReader(sheet_csv.open()):
         t = r["annotator2_type"].strip()
         if not t:
@@ -41,8 +42,12 @@ def agreement(gold_path: Path, sheet_csv: Path) -> dict:
         if t not in FIELD_TYPES:
             bad.append(t)
             continue
-        a.append(gold[(r["board"], r["label"])]); b.append(t)
+        key = (r["board"], r["form_hash"], int(r["fi"]))
+        if key in seen:
+            raise ValueError(f"duplicate audit identity: {key}")
+        seen.add(key)
+        a.append(gold[key]); b.append(t)
     if not a:
-        return {"n": 0}
+        return {"n": 0, "invalid_labels": bad}
     return {"n": len(a), "raw_agreement": sum(x == y for x, y in zip(a, b)) / len(a),
             "cohen_kappa": cohen_kappa(a, b), "invalid_labels": bad}
