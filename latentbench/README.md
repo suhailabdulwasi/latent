@@ -34,6 +34,17 @@ python -m latentbench audit-sheet      # sample for a second annotator
 pytest
 ```
 
+## Research-rigor revision
+
+The company-balanced certificate is a conservative alternative to exploratory
+field-level bounds. It samples one field per company and requires independent,
+representative companies. The existing board list is a convenience sample.
+Repeated split summaries are descriptive, not confidence intervals. A zero-fill
+policy has undefined selective risk. The class-wise variant uses a family-wise
+error budget; regenerate old audit sheets to include stable field identities.
+Historical results below predate these changes; no revised empirical results
+are claimed until the experiments are rerun.
+
 ## Results
 
 See [results/RESULTS.md](results/RESULTS.md). Only measured numbers are reported there.
