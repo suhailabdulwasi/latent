@@ -38,6 +38,10 @@ def main(argv=None):
 
     a = sub.add_parser("audit-sheet", help="draw a sample for a second annotator")
     a.add_argument("--n", type=int, default=150)
+    a.add_argument("--snapshot", type=Path)
+    a.add_argument("--out", type=Path, default=ROOT / "data" / "gold" / "audit_sheet.csv")
+    q = sub.add_parser("dataset-report", help="report missing and conflicting labels")
+    q.add_argument("--snapshot", type=Path)
     g = sub.add_parser("agreement", help="agreement between primary labels and a filled audit sheet")
     g.add_argument("sheet", type=Path)
 
@@ -73,9 +77,14 @@ def main(argv=None):
         for k, v in res.items():
             if k not in ("risk_coverage", "config"):
                 print(k, {x: (round(y, 4) if isinstance(y, float) else y) for x, y in v.items()})
+    elif ar.cmd == "dataset-report":
+        from . import collect, data
+        _, report = data.build_with_report(collect.load(ar.snapshot or latest_snapshot()), gold)
+        print(json.dumps(report, indent=2))
     elif ar.cmd == "audit-sheet":
+        from . import collect
         from .annotate import draw_audit_sheet
-        print(draw_audit_sheet(gold, ROOT / "data" / "gold" / "audit_sheet.csv", ar.n))
+        print(draw_audit_sheet(gold, ar.out, ar.n, records=collect.load(ar.snapshot or latest_snapshot())))
     elif ar.cmd == "agreement":
         from .annotate import agreement
         print(json.dumps(agreement(gold, ar.sheet), indent=1))
