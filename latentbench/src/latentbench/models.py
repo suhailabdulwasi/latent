@@ -19,6 +19,7 @@ WIDGETS = ["input_text", "textarea", "input_file", "multi_value_single_select", 
 class Featurizer:
     def __init__(self, use_rules: bool = True):
         self.use_rules = use_rules
+        self._active = []
         self.word = TfidfVectorizer(ngram_range=(1, 2), min_df=1, sublinear_tf=True)
         self.char = TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5), min_df=2, sublinear_tf=True)
         self.opt = TfidfVectorizer(ngram_range=(1, 1), min_df=2, sublinear_tf=True)
@@ -43,15 +44,21 @@ class Featurizer:
         return sparse.csr_matrix(np.array(rows))
 
     def fit_transform(self, X):
-        return sparse.hstack([self.word.fit_transform(map(self._label, X)),
-                              self.char.fit_transform(map(self._label, X)),
-                              self.opt.fit_transform(map(self._opts, X)),
-                              self._dense(X)]).tocsr()
+        self._active = []
+        matrices = []
+        for vectorizer, accessor in ((self.word, self._label), (self.char, self._label), (self.opt, self._opts)):
+            try:
+                matrix = vectorizer.fit_transform(map(accessor, X))
+            except ValueError as exc:
+                if not any(msg in str(exc) for msg in ("empty vocabulary", "After pruning", "max_df corresponds to < documents than min_df")):
+                    raise
+                continue
+            self._active.append((vectorizer, accessor))
+            matrices.append(matrix)
+        return sparse.hstack([*matrices, self._dense(X)]).tocsr()
 
     def transform(self, X):
-        return sparse.hstack([self.word.transform(map(self._label, X)),
-                              self.char.transform(map(self._label, X)),
-                              self.opt.transform(map(self._opts, X)),
+        return sparse.hstack([*(v.transform(map(f, X)) for v, f in self._active),
                               self._dense(X)]).tocsr()
 
 
@@ -62,12 +69,22 @@ class TypeClassifier:
         self.T = 1.0
 
     def fit(self, X: list[Example]):
-        self.clf.fit(self.f.fit_transform(X), [e.gold for e in X])
-        self.classes_ = list(self.clf.classes_)
+        if not X:
+            raise ValueError("cannot fit an empty training set")
+        labels = [e.gold for e in X]
+        self.classes_ = sorted(set(labels))
+        self._constant = len(self.classes_) == 1
+        if not self._constant:
+            self.clf.fit(self.f.fit_transform(X), labels)
+            self.classes_ = list(self.clf.classes_)
         return self
 
     def logits(self, X: list[Example]) -> np.ndarray:
-        return self.clf.decision_function(self.f.transform(X))
+        if self._constant:
+            return np.zeros((len(X), 1))
+        z = self.clf.decision_function(self.f.transform(X))
+        # sklearn's binary decision function is a single log-odds column.
+        return np.column_stack([np.zeros_like(z), z]) if z.ndim == 1 else z
 
     def proba(self, X, calibrated: bool = True) -> np.ndarray:
         z = self.logits(X)
@@ -80,7 +97,10 @@ class TypeClassifier:
 
         def nll(T):
             return -np.mean(z[np.arange(len(i)), i] / T - logsumexp(z / T, axis=1))
-        self.T = float(minimize_scalar(nll, bounds=(0.05, 20), method="bounded").x)
+        if len(i) and len(self.classes_) > 1:
+            self.T = float(minimize_scalar(nll, bounds=(0.05, 20), method="bounded").x)
+        else:
+            self.T = 1.0
         return self
 
     def predict(self, X, calibrated: bool = True):
