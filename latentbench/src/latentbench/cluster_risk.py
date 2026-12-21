@@ -69,7 +69,7 @@ def log_evidence(acceptance, harmful, alpha):
     return float(logsumexp(logs) - math.log(len(bets)))
 
 
-def select_cluster_threshold(scores, harm, eligible, boards, alpha=.1, delta=.1, grid=None):
+def select_cluster_threshold(scores, harm, eligible, boards, alpha=.1, delta=.1, grid=None, evidence_fn=log_evidence):
     """Fixed-sequence risk control at company level, using all labeled fields.
 
     At each prespecified threshold reject the null when e >= 1/delta.
@@ -94,8 +94,44 @@ def select_cluster_threshold(scores, harm, eligible, boards, alpha=.1, delta=.1,
     best = ClusterSelection(math.inf, len(np.unique(boards)), 0., 0., 0., False)
     for t in grid:
         a, z = company_fractions(eligible.astype(bool) & (s >= t), h, boards)
-        e = log_evidence(a, z, alpha)
+        e = evidence_fn(a, z, alpha)
         if not len(a) or not a.mean() or e < math.log(1 / delta):
             break
         best = ClusterSelection(float(t), len(a), float(a.mean()), float(z.mean()), e, True)
+    return best
+
+
+def log_boundary_evidence(acceptance, harmful, alpha):
+    """Single maximal valid bet, chosen in advance, not from calibration.
+
+    This is a high-power reference when harm is rare and spread across
+    companies. One completely harmful accepted company can reduce wealth
+    to zero; the mixture remains a robustness baseline.
+    """
+    a, h = np.asarray(acceptance, float), np.asarray(harmful, float)
+    # Reuse validation; no selection between the mixture and boundary bets.
+    log_evidence(a, h, alpha)
+    factors = (1 - a) + (a - h) / (1 - alpha)
+    with np.errstate(divide="ignore"):
+        return float(np.log(factors).sum())
+
+
+def select_cluster_planned(scores, harm, eligible, boards, alpha=.1, delta=.1,
+                           grid=None, evidence_fn=log_evidence):
+    """Weighted Bonferroni search: skip uninformative strict thresholds.
+
+    Grid and weights must be fixed independently of calibration outcomes.
+    All rejections simultaneously control FWER at delta. Unlike fixed
+    sequence, an early failure does not prevent testing later thresholds.
+    The budget is spread uniformly; select the lowest passing threshold.
+    """
+    grid = default_grid() if grid is None else np.asarray(grid, float)
+    if grid.ndim != 1 or not len(grid) or not np.isfinite(grid).all() or np.any((grid < 0) | (grid > 1)) or np.any(np.diff(grid) >= 0):
+        raise ValueError("grid must be fixed and strictly decreasing")
+    best = ClusterSelection(math.inf, len(np.unique(boards)), 0., 0., 0., False)
+    for t in grid:
+        sel = select_cluster_threshold(scores, harm, eligible, boards, alpha,
+                                       delta / len(grid), [t], evidence_fn)
+        if sel.certified:
+            best = sel
     return best
