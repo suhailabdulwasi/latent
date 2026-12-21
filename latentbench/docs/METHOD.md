@@ -166,3 +166,30 @@ These are descriptive estimates, not independent confidence intervals.
 A zero-coverage result has undefined selective risk. The number of
 certified splits is reported separately. No result from this method is
 claimed until experiments are run and reviewed.
+
+
+## Certification power ablations
+
+Three prespecified alternatives supplement the original fixed-sequence
+mixture. The boundary bet uses lambda=1/(1-alpha) and is a valid e-value
+by the same product argument. It can have zero wealth after one fully
+harmful accepted company, so it need not outperform the mixture.
+
+The planned search evaluates four fixed candidates (.95,.8,.6,.4)
+using a uniform Bonferroni allocation delta/4. It can continue after an
+uninformative strict threshold. The train-planned search uses distinct
+50th, 80th and 95th percentiles of grouped out-of-fold training
+confidence scores (temperature fitted on those training scores), with
+delta divided by the number of distinct candidates. Conditional on the
+training data, the grid is fixed before calibration. The union bound
+controls any false rejection within each search; the lowest passing
+threshold is chosen. Each variant has its own error budget; selecting
+a winner after seeing calibration or test outcomes would require an
+additional independent selection stage or joint error control. The
+benchmark compares variants; it does not certify a post-hoc winner.
+
+Report matched company-weighted coverage and risk, certified splits,
+and abstention. No empirical power improvement is asserted before
+rerunning the benchmark. Binary and singleton classifier folds and
+empty option vocabularies are now supported to make grouped evaluation
+less brittle on rare labels.
