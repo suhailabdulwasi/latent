@@ -19,7 +19,8 @@ import numpy as np
 from sklearn.model_selection import GroupKFold
 
 from .data import Example
-from .cluster_risk import company_fractions, select_cluster_threshold
+from .cluster_risk import (company_fractions, select_cluster_threshold,
+                           select_cluster_planned, log_boundary_evidence)
 from .models import TypeClassifier, ece
 from .profiles import sample_profiles
 from .risk import company_sample_indices, select_company_threshold, select_mondrian, select_threshold
@@ -27,7 +28,7 @@ from .rules import predict as rule_predict
 from .schema import FIELD_TYPES
 from .values import derive
 
-METHODS = ["rules_only", "lr_naive", "lr_rules_naive", "lr_ltt_global", "lr_rules_ltt_global", "lr_rules_ltt_mondrian", "lr_rules_company_ltt", "rules_company", "lr_company_naive", "lr_rules_company_naive", "lr_rules_company_calibrated_fixed", "lr_rules_company_cluster_ltt"]
+METHODS = ["rules_only", "lr_naive", "lr_rules_naive", "lr_ltt_global", "lr_rules_ltt_global", "lr_rules_ltt_mondrian", "lr_rules_company_ltt", "rules_company", "lr_company_naive", "lr_rules_company_naive", "lr_rules_company_calibrated_fixed", "lr_rules_company_cluster_ltt", "lr_rules_company_boundary_ltt", "lr_rules_company_planned_ltt", "lr_rules_company_train_planned_ltt"]
 
 
 def _oof_logits(train: list[Example], use_rules: bool, seed: int):
@@ -131,6 +132,21 @@ def run_split(examples, scope: str, alpha: float, delta: float, seed: int, parti
             out["lr_rules_company_cluster_ltt"] = {**company_tally(fillt & (st >= cluster.threshold), hart),
                 "thr": cluster.threshold, "certified": cluster.certified,
                 "calibration_companies": cluster.n_companies, "calibration_log_evidence": cluster.log_evidence}
+            # Select a small grid from out-of-fold TRAIN scores only. This
+            # cannot spend calibration evidence choosing the candidate grid.
+            from scipy.special import softmax
+            train_conf = softmax(Z / ref.T, axis=1).max(axis=1)
+            train_grid = sorted(set(np.quantile(train_conf, [.5, .8, .95]).tolist()), reverse=True)
+            variants = {
+                "lr_rules_company_boundary_ltt": select_cluster_threshold(sc, hc, ac, [e.board for e in cal], alpha, delta, evidence_fn=log_boundary_evidence),
+                "lr_rules_company_planned_ltt": select_cluster_planned(sc, hc, ac, [e.board for e in cal], alpha, delta, grid=[.95, .8, .6, .4]),
+                "lr_rules_company_train_planned_ltt": select_cluster_planned(sc, hc, ac, [e.board for e in cal], alpha, delta, grid=train_grid),
+            }
+            for name, selection in variants.items():
+                out[name] = {**company_tally(fillt & (st >= selection.threshold), hart),
+                             "thr": selection.threshold, "certified": selection.certified,
+                             "calibration_companies": selection.n_companies,
+                             "calibration_log_evidence": selection.log_evidence}
             gt = np.array([FIELD_TYPES[p] for p in pt])
             ms = select_mondrian(sc[ac], hc[ac], gc[ac], alpha, delta)
             m = np.zeros(len(test), bool)
