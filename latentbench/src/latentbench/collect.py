@@ -14,6 +14,7 @@ import gzip
 import hashlib
 import json
 import time
+import re
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -32,6 +33,8 @@ def _get(url: str, retries: int = 3, timeout: float = 20.0):
         except urllib.error.HTTPError as e:
             if e.code in (404, 410):
                 return None
+            if e.code in (401, 403, 429):
+                raise PermissionError(f"collection halted on HTTP {e.code}; review access/rate limits") from e
             last = e
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
             last = e
@@ -78,7 +81,17 @@ def form_hash(fields: list[dict]) -> str:
     return hashlib.sha256(json.dumps(core, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def snapshot_board(slug: str, max_jobs: int, delay: float = 0.15) -> list[dict]:
+def form_hash_v2(fields: list[dict]) -> str:
+    """Versioned full-context identity. Historical v1 snapshots are unchanged."""
+    payload = {"version": 2, "fields": fields}
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False,
+                                     separators=(",", ":")).encode()).hexdigest()
+
+
+def snapshot_board(slug: str, max_jobs: int, delay: float = 1.0) -> list[dict]:
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", slug) or max_jobs < 1 or delay < 1:
+        raise ValueError("invalid board, job limit or delay below one second")
+    time.sleep(delay)
     listing = _get(f"{API}/{slug}/jobs")
     if not listing or not listing.get("jobs"):
         return []
@@ -92,9 +105,10 @@ def snapshot_board(slug: str, max_jobs: int, delay: float = 0.15) -> list[dict]:
         fields = extract_form(detail)
         if not fields:
             continue
-        h = form_hash(fields)
+        h = form_hash_v2(fields)
         rec = forms.setdefault(h, {
             "board": slug, "vendor": "greenhouse", "form_hash": h,
+            "hash_version": 2, "source_api": API,
             "company": detail.get("company_name") or slug,
             "fields": fields, "job_ids": [], "sample_url": detail.get("absolute_url"),
         })
@@ -108,7 +122,10 @@ def run(boards: list[str], out_dir: Path, max_jobs: int = 8,
     out = out_dir / f"{day}.jsonl.gz"
     out.parent.mkdir(parents=True, exist_ok=True)
     n_forms = n_boards = 0
-    with gzip.open(out, "wt", encoding="utf-8") as fh:
+    if out.exists():
+        raise FileExistsError(f"refusing to overwrite snapshot: {out}")
+    temporary = out.with_suffix(".partial")
+    with gzip.open(temporary, "xt", encoding="utf-8") as fh:
         for slug in boards:
             try:
                 recs = snapshot_board(slug, max_jobs)
@@ -121,6 +138,7 @@ def run(boards: list[str], out_dir: Path, max_jobs: int = 8,
                 r["snapshot_date"] = day
                 fh.write(json.dumps(r, ensure_ascii=False) + "\n")
                 n_forms += 1
+    temporary.rename(out)
     print(f"{day}: {n_forms} forms from {n_boards} boards -> {out}")
     return out
 
