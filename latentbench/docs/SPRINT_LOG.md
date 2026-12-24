@@ -13,6 +13,15 @@ Target: January 1, 2027. A release candidate is not a claim of publication readi
 - Human annotations, larger representative samples, semantic/transformer models, temporal validation and publication-level evidence remain outstanding.
 - Research branch only; no merge, deployment, or application submission.
 
+## 2026-12-23 — early execution of Dec 24 milestone (manual request)
+
+- Verified full historical benchmark run 51381049351 at bcd63cb2d27d4eba26de9de28d2ba390c1088699: both scopes completed, 53 tests passed, 13 artifact files uploaded. Reviewed actual job logs and artifact metadata (ZIP not independently inspected).
+- Recorded field-weighted and company-weighted results in results/FROZEN_EXPLORATORY.md (5c78a6d65995a54d0de2bc84c3e7939b3227e8e1).
+- Custom split: 118 fields, 16 test boards; fixed LR+rules filled 26, zero observed harms. All-field split: 290 fields, 17 test boards; fixed LR+rules filled 193, zero observed harms. All five company certification variants abstained in both scopes. These are exploratory, unaudited historical data, not a blind holdout.
+- Added exact runtime version pins observed in the successful run (5ae2150d9783fed76d43281cc974732077ac04ef) and expanded benchmark triggers to code/test/data changes (1a1a8615c17f2a03fa0099d2e588b0fef2ed0da6). Verification of the pinned rerun remains pending.
+- Dec 24 core verification completed early. Next scheduled run should check the pinned rerun, then advance the Dec 25 data/provenance milestone if green; do not repeat completed work. Independent human review and adequate company-level calibration evidence remain necessary.
+- No new real data collection, model superiority claim, production changes or paid services.
+
 ## Milestone order
 
 1. Dec 24: verify reproducibility workflow, inspect real-data artifacts and report results; expand evaluation only when feasible.
