@@ -1,6 +1,6 @@
 # LatentBench release-candidate sprint log
 
-Target: January 1, 2027. A release candidate is not a claim of publication readiness. Record each milestone, actual verification, artifact links, and blockers here. No production changes or paid services without approval.
+Target: December 29, 2026 (revised). A release candidate is not a claim of publication readiness. Record each milestone, actual verification, artifact links, and blockers here. No production changes or paid services without approval.
 
 ## 2026-12-23 — audit and reproducibility kickoff
 
@@ -22,7 +22,14 @@ Target: January 1, 2027. A release candidate is not a claim of publication readi
 - Dec 24 core verification completed early. Next scheduled run should check the pinned rerun, then advance the Dec 25 data/provenance milestone if green; do not repeat completed work. Independent human review and adequate company-level calibration evidence remain necessary.
 - No new real data collection, model superiority claim, production changes or paid services.
 
-## Milestone order
+## 2026-12-25 — collection prerequisite verification
+
+- Starting head 69c33d672295e11500cef00acc3aa0cb7fab384d, draft PR #1 open, 41 commits. Push CI 51609094226 and reproduction 51609094317 succeeded; reproduction logs confirm 53 passed and audit-sheet.csv generated.
+- Added six offline regression cases for v2 full-context identity, immediate stop on 401/403/429, snapshot provenance and overwrite refusal, and nonpublication of a rate-limited partial snapshot. Commit 57b3d5e3e73a90791dc70c8e21054dadb8e918a1. New CI status at logging: [{"id":51794220645,"status":"queued","conclusion":null},{"id":51794220717,"status":"queued","conclusion":null}]. Command: python -m pytest -q.
+- Rechecked https://docs.greenhouse.io/job-board and https://support.greenhouse.io/hc/en-us/articles/10568627186203-Greenhouse-API-overview on Dec 25: public GET form retrieval documented, rate limiting possible; no blanket research redistribution authorization established. No live expansion or new applicant data. Historical audit sheet generated, independent human labels pending. Existing exploratory sample sizes unchanged.
+- Revised target Dec 29. Semantic model remains pending; prioritize verifying new tests then proceed using existing historical data, explicitly exploratory. AI-assisted implementation; no production changes.
+
+## Milestone order (original schedule; superseded by revised target)
 
 1. Dec 24: verify reproducibility workflow, inspect real-data artifacts and report results; expand evaluation only when feasible.
 2. Dec 25: provenance, permitted collection expansion, blinded audit sheet and human validation requirements.
