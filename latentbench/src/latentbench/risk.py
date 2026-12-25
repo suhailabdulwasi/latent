@@ -10,9 +10,10 @@ test H_t: risk(t) > alpha using an exact binomial (Clopper-Pearson) upper bound
 at level delta on the accepted calibration points. Stop at the first threshold
 that fails; return the last passing one. With probability >= 1 - delta over the
 calibration sample, the selected threshold has true selective risk <= alpha,
-provided calibration and deployment fields are exchangeable. We split by company,
-so this holds across new companies drawn like the calibration companies. It
-does not hold under real template drift, which the drift monitor watches for.
+provided accepted calibration outcomes have the required binomial sampling law.
+Company grouping prevents train/test leakage but does not establish independent
+fields within companies. Field-level certificates are exploratory. See
+select_company_threshold for a company-balanced alternative.
 """
 from __future__ import annotations
 
@@ -65,9 +66,17 @@ class Selection:
 def select_threshold(scores, harm, alpha: float, delta: float, grid=None) -> Selection:
     """Fixed-sequence LTT over a threshold grid. scores/harm are calibration
     arrays for fields that the agent could fill (non human-only, value derivable)."""
+    if not (0 < alpha < 1 and 0 < delta < 1):
+        raise ValueError("alpha and delta must be in (0, 1)")
     scores = np.asarray(scores, float)
-    harm = np.asarray(harm, int)
-    grid = default_grid() if grid is None else np.asarray(grid)
+    harm = np.asarray(harm)
+    grid = default_grid() if grid is None else np.asarray(grid, float)
+    if scores.ndim != 1 or harm.shape != scores.shape or not np.isin(harm, [0, 1]).all():
+        raise ValueError("scores and binary harms must be aligned vectors")
+    if not np.isfinite(scores).all() or np.any((scores < 0) | (scores > 1)):
+        raise ValueError("scores must be finite probabilities")
+    if grid.ndim != 1 or not len(grid) or not np.isfinite(grid).all() or np.any((grid < 0) | (grid > 1)) or np.any(np.diff(grid) >= 0):
+        raise ValueError("grid must be a fixed strictly decreasing probability vector")
     best = Selection(math.inf, 0, 0, 1.0, False)
     for t in grid:
         m = scores >= t
@@ -82,8 +91,47 @@ def select_threshold(scores, harm, alpha: float, delta: float, grid=None) -> Sel
 
 def select_mondrian(scores, harm, groups, alpha: float, delta: float, grid=None) -> dict:
     """One threshold per group (for example sensitivity class). Each group is
-    certified separately at (alpha, delta); a union bound over g groups gives
-    simultaneous coverage at level g * delta."""
+    certified at delta / number_of_groups; the union bound controls the
+    family-wise failure probability at delta (under the binomial assumptions)."""
     scores, harm, groups = np.asarray(scores, float), np.asarray(harm, int), np.asarray(groups)
-    return {g: select_threshold(scores[groups == g], harm[groups == g], alpha, delta, grid)
-            for g in sorted(set(groups.tolist()))}
+    unique = sorted(set(groups.tolist()))
+    if not unique:
+        return {}
+    return {g: select_threshold(scores[groups == g], harm[groups == g], alpha, delta / len(unique), grid)
+            for g in unique}
+
+
+def company_sample_indices(boards, seed: int = 0) -> np.ndarray:
+    """Choose one uniform field per company, before inspecting score or harm.
+
+    Input must contain ALL in-scope fields, including those the agent cannot
+    fill. This defines a company-uniform, then field-uniform target population.
+    The random seed must be fixed before inspecting results.
+    """
+    boards = np.asarray(boards)
+    if boards.ndim != 1:
+        raise ValueError("boards must be a vector")
+    rng = np.random.default_rng(seed)
+    return np.array([rng.choice(np.flatnonzero(boards == b))
+                     for b in sorted(set(boards.tolist()))], dtype=int)
+
+
+def select_company_threshold(scores, harm, eligible, boards, alpha: float,
+                             delta: float, seed: int = 0, grid=None) -> Selection:
+    """Fixed-sequence LTT using at most one random field per company.
+
+    Assumes independently and identically sampled companies, with a uniform
+    field drawn within each company and independently sampled profiles. Under
+    these assumptions accepted outcomes are binomial conditional on their
+    count. The guarantee concerns selective risk for that sampling design,
+    NOT the field-volume-weighted risk or an arbitrary future company.
+    A convenience sample does not by itself establish these assumptions.
+    """
+    scores, harm, eligible, boards = map(np.asarray, (scores, harm, eligible, boards))
+    if any(a.ndim != 1 or a.shape != scores.shape for a in (scores, harm, eligible, boards)):
+        raise ValueError("all inputs must be aligned vectors")
+    if not np.isin(eligible, [0, 1]).all():
+        raise ValueError("eligible must be binary")
+    idx = company_sample_indices(boards, seed)
+    idx = idx[eligible[idx].astype(bool)]
+    return select_threshold(scores[idx], harm[idx], alpha, delta, grid)

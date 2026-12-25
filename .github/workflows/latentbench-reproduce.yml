@@ -1,0 +1,46 @@
+name: LatentBench reproducibility
+on:
+  push:
+    branches: ['latentbench/research-rigor']
+    paths:
+      - '.github/workflows/latentbench-reproduce.yml'
+      - 'latentbench/scripts/reproduce.sh'
+      - 'latentbench/src/**'
+      - 'latentbench/tests/**'
+      - 'latentbench/data/**'
+      - 'latentbench/pyproject.toml'
+      - 'latentbench/requirements-reproduce.txt'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: latentbench-reproduce-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: latentbench
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.16'
+      - run: python -m pip install -r requirements-reproduce.txt
+      - run: python -m pip install --no-deps -e .
+      - run: python -m pip check
+      - name: Reproduce fixed historical snapshot
+        run: bash scripts/reproduce.sh
+        env:
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+          MKL_NUM_THREADS: '1'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: latentbench-exploratory-${{ github.sha }}
+          path: latentbench/reproduction/
+          if-no-files-found: error
+          retention-days: 30
