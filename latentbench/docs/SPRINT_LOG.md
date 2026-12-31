@@ -42,3 +42,12 @@ Target: December 29, 2026 (revised). A release candidate is not a claim of publi
 9. Jan 1: verification and release candidate audit, remaining limitations and handoff.
 
 If a prerequisite is missing, prioritize resolving it over pretending that a later milestone is complete.
+
+
+## 2026-12-30 — overdue semantic baseline implementation
+
+- Starting head a61f51d3fafa25468f3c1eb480139a1a535e0887 (43 commits); push CI 51794236180 passed. December 29 deadline missed.
+- Implemented local latent semantic analysis (TF-IDF + fixed 64-dimensional capped truncated SVD + logistic regression) in 375dece2c66fee81bc86f4b0bc311b22f870caa2. This is an offline learned embedding baseline, not Sentence-BERT or a pretrained transformer.
+- Matched grouped evaluation integration in 2a91e194630d5e416747c9aadf6e214c9d950b17; 18 policy variants, fixed threshold and company-cluster policy, same partitions and synthetic profiles. SVD fitted only within each training fold; dimension and C fixed in advance.
+- Regression tests in 7a26bf031e8cbdda45b29784b6c4879576198ec2; command python -m pytest -q; benchmark command bash scripts/reproduce.sh. New CI and real historical results not yet verified at logging.
+- No new data or independently audited labels; prior benchmark remains exploratory. Pretrained transformer, independent human review, new authorized samples, temporal validation, paper and production integration still incomplete. No paid services or production changes. AI-assisted implementation.
