@@ -21,24 +21,25 @@ from sklearn.model_selection import GroupKFold
 from .data import Example
 from .cluster_risk import (company_fractions, select_cluster_threshold,
                            select_cluster_planned, log_boundary_evidence)
-from .models import TypeClassifier, ece
+from .models import TypeClassifier, SemanticClassifier, ece
 from .profiles import sample_profiles
 from .risk import company_sample_indices, select_company_threshold, select_mondrian, select_threshold
 from .rules import predict as rule_predict
 from .schema import FIELD_TYPES
 from .values import derive
 
-METHODS = ["rules_only", "lr_naive", "lr_rules_naive", "lr_ltt_global", "lr_rules_ltt_global", "lr_rules_ltt_mondrian", "lr_rules_company_ltt", "rules_company", "lr_company_naive", "lr_rules_company_naive", "lr_rules_company_calibrated_fixed", "lr_rules_company_cluster_ltt", "lr_rules_company_boundary_ltt", "lr_rules_company_planned_ltt", "lr_rules_company_train_planned_ltt"]
+METHODS = ["rules_only", "lr_naive", "lr_rules_naive", "lr_ltt_global", "lr_rules_ltt_global", "lr_rules_ltt_mondrian", "lr_rules_company_ltt", "rules_company", "lr_company_naive", "lr_rules_company_naive", "lr_rules_company_calibrated_fixed", "lr_rules_company_cluster_ltt", "lr_rules_company_boundary_ltt", "lr_rules_company_planned_ltt", "lr_rules_company_train_planned_ltt", "lsa_fixed", "lsa_company_fixed", "lsa_company_cluster_ltt"]
 
 
-def _oof_logits(train: list[Example], use_rules: bool, seed: int):
+def _oof_logits(train: list[Example], use_rules: bool, seed: int, factory=None):
+    factory = factory or (lambda: TypeClassifier(use_rules))
     groups = [e.board for e in train]
     k = min(4, len(set(groups)))
-    clf_ref = TypeClassifier(use_rules).fit(train)
+    clf_ref = factory().fit(train)
     classes = clf_ref.classes_
     Z = np.full((len(train), len(classes)), -10.0)
     for tr, va in GroupKFold(k).split(train, groups=groups):
-        m = TypeClassifier(use_rules).fit([train[i] for i in tr])
+        m = factory().fit([train[i] for i in tr])
         z = m.logits([train[i] for i in va])
         for j, c in enumerate(m.classes_):
             Z[va, classes.index(c)] = z[:, j]
@@ -158,6 +159,21 @@ def run_split(examples, scope: str, alpha: float, delta: float, seed: int, parti
             out["_calib"] = dict(ece_cal=ece(st, correct), ece_raw=ece(st_raw, correct_raw),
                                  T=ref.T, acc=float(correct.mean()), n=len(test),
                                  scores=st.tolist(), fills=fillt.tolist(), harms=hart.tolist())
+    # Same partitions, profiles and company sampling as the lexical baselines.
+    semantic, z = _oof_logits(train, False, seed, factory=SemanticClassifier)
+    semantic.fit_temperature(z, [e.gold for e in train])
+    pc, sc = semantic.predict(cal)
+    pt, st = semantic.predict(test)
+    ac, hc = np.asarray([outcome(p, e.gold, e, pr)
+                        for e, p, pr in zip(cal, pc, profs[:len(cal)])], bool).T
+    at, ht = np.asarray([outcome(p, e.gold, e, pr)
+                        for e, p, pr in zip(test, pt, profs[len(cal):])], bool).T
+    fixed = at & (st >= .9)
+    out["lsa_fixed"] = dict(n=len(test), fill=int(fixed.sum()), harm=int(ht[fixed].sum()))
+    out["lsa_company_fixed"] = company_tally(fixed, ht)
+    sel = select_cluster_threshold(sc, hc, ac, [e.board for e in cal], alpha, delta)
+    out["lsa_company_cluster_ltt"] = {**company_tally(at & (st >= sel.threshold), ht),
+                                      "thr": sel.threshold, "certified": sel.certified}
     return out
 
 
