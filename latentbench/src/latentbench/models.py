@@ -119,3 +119,36 @@ def ece(conf: np.ndarray, correct: np.ndarray, bins: int = 10) -> float:
         if m.any():
             tot += m.mean() * abs(conf[m].mean() - correct[m].mean())
     return float(tot)
+
+
+class LatentSemanticFeatures(Featurizer):
+    """Train-only latent semantic analysis, an inexpensive embedding baseline.
+
+    SVD learns co-occurrence directions from the training vocabulary, not
+    pretrained language semantics. No network access or external model.
+    """
+    def __init__(self, dimensions=64):
+        super().__init__(use_rules=False)
+        self.dimensions = dimensions
+
+    def fit_transform(self, X):
+        from sklearn.decomposition import TruncatedSVD
+        from sklearn.preprocessing import normalize
+        raw = super().fit_transform(X)
+        k = min(self.dimensions, raw.shape[0]-1, raw.shape[1]-1)
+        self.svd = TruncatedSVD(n_components=k, random_state=0) if k >= 2 else None
+        if self.svd is None:
+            return raw
+        return normalize(self.svd.fit_transform(raw))
+
+    def transform(self, X):
+        from sklearn.preprocessing import normalize
+        raw = super().transform(X)
+        return raw if self.svd is None else normalize(self.svd.transform(raw))
+
+
+class SemanticClassifier(TypeClassifier):
+    """Fixed LSA + logistic head; dimensions and C prespecified."""
+    def __init__(self):
+        super().__init__(use_rules=False, C=20.)
+        self.f = LatentSemanticFeatures(dimensions=64)
